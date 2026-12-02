@@ -10,3 +10,6 @@ openai
 python-dotenv
 streamlit
 psycopg[binary]
+fastapi
+uvicorn
+httpx
