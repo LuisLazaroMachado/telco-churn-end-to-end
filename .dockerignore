@@ -1,0 +1,7 @@
+# Send only what the API image needs to Docker; everything else
+# (including .env, data and notebooks) is left out.
+*
+!api/
+!app/risk.py
+!app/app_data.json
+api/__pycache__/
