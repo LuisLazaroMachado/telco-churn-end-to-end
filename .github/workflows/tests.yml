@@ -38,3 +38,17 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python -m pytest python/tests -v -rs
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -t telco-churn-api .
+      - name: Smoke test the API container
+        run: |
+          docker run -d --name api -p 8000:8000 telco-churn-api
+          for i in $(seq 1 30); do curl -fs localhost:8000/health && break; sleep 1; done
+          curl -fs -X POST localhost:8000/predict \
+            -H 'Content-Type: application/json' \
+            -d '{"tenure": 3, "contract": "Month-to-month", "internet_service": "Fiber optic", "payment_method": "Electronic check", "monthly_charges": 107.95}' \
+            | grep -q '"churn_probability":0.8032'
