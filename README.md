@@ -224,6 +224,42 @@ saved real example as fallback.
 
 To run it locally: `streamlit run app/streamlit_app.py`
 
+## REST API (FastAPI + Docker)
+
+The same model served as a REST API for other systems, such as a CRM or a
+mobile app ([api/main.py](api/main.py)).
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Health check for servers and the cloud |
+| `GET /model` | Coefficients and test AUC (no customer data) |
+| `POST /predict` | Churn probability, risk level and the effect of each input |
+| `POST /predict/batch` | Up to 100 customers in one request |
+
+Inputs are validated (invalid values return a 422 error) and interactive
+documentation is generated at `/docs`. The API reuses `app/risk.py`, so it
+returns the same figures as the web app: 0.8032 for the default customer.
+
+The Docker image (`python:3.12-slim`) contains only the API and the model
+coefficients. A whitelist `.dockerignore` keeps `.env` and the data out, and
+the container runs as a non-root user with a health check. GitHub Actions
+builds the image and smoke tests it on every push.
+
+Run it locally:
+
+```
+uvicorn api.main:app --reload
+```
+
+Or with Docker:
+
+```
+docker build -t telco-churn-api .
+docker run --rm -p 8000:8000 telco-churn-api
+```
+
+Then open http://127.0.0.1:8000/docs.
+
 ## Repository structure
 
 ```
@@ -232,6 +268,7 @@ python/   notebook, churn_utils.py, retention_message.py, export_app_data.py, lo
 sql/      schema.sql and 8 analysis queries (PostgreSQL)
 powerbi/  Power BI report (.pbix) and DAX measures
 app/      Streamlit web app and its summary data
+api/      FastAPI REST API (Dockerfile in the project root)
 data/     dataset description (CSV not included, see data/README.md)
 docs/     screenshots and decisions.md (assumptions and limitations)
 .github/  GitHub Actions workflow that runs the tests
@@ -245,6 +282,7 @@ docs/     screenshots and decisions.md (assumptions and limitations)
 - **SQL:** PostgreSQL (tested with version 17).
 - **Power BI:** Power BI Desktop (Windows).
 - **LLM (Phase 5, optional):** an API key for an OpenAI-compatible provider.
+- **Docker (optional):** Docker Desktop, to build and run the API image.
 
 ## Limitations
 
@@ -260,6 +298,8 @@ assumptions and are illustrative.
 - [x] Power BI dashboard
 - [x] LLM-generated retention messages via API
 - [x] Web app with risk simulator (Streamlit)
+- [x] REST API with FastAPI and Docker
+- [ ] Deploy the API to AWS
 
 ## License
 
