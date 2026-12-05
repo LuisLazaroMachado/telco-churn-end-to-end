@@ -20,6 +20,12 @@ RUN pip install --no-cache-dir -r api/requirements.txt
 COPY api/ api/
 COPY app/risk.py app/app_data.json app/
 
+# AWS Lambda Web Adapter: lets the same image run on AWS Lambda.
+# It only starts inside Lambda; locally the API runs as a normal web server.
+COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:1.0.0 /lambda-adapter /opt/extensions/lambda-adapter
+ENV AWS_LWA_PORT=8000 \
+    AWS_LWA_READINESS_CHECK_PATH=/health
+
 # Run as a regular user, not as root
 RUN useradd --create-home apiuser
 USER apiuser

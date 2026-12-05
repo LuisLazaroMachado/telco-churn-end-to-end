@@ -52,3 +52,39 @@ jobs:
             -H 'Content-Type: application/json' \
             -d '{"tenure": 3, "contract": "Month-to-month", "internet_service": "Fiber optic", "payment_method": "Electronic check", "monthly_charges": 107.95}' \
             | grep -q '"churn_probability":0.8032'
+
+  # Publishes the image to Amazon ECR and updates the Lambda function.
+  # Runs only on pushes to main, and only after both test jobs pass.
+  deploy:
+    needs: [pytest, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # lets GitHub request temporary AWS credentials (OIDC)
+      contents: read
+    env:
+      AWS_REGION: us-east-2
+      REGISTRY: 603935308233.dkr.ecr.us-east-2.amazonaws.com
+      IMAGE: 603935308233.dkr.ecr.us-east-2.amazonaws.com/telco-churn-api
+      FUNCTION_NAME: telco-churn-api
+    steps:
+      - uses: actions/checkout@v6
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::603935308233:role/github-actions-telco-deploy
+          aws-region: us-east-2
+      - name: Log in to Amazon ECR
+        run: aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+      - name: Build and push the image
+        # Lambda needs a single-architecture image without provenance/SBOM attestations
+        run: |
+          docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+            -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:latest" --push .
+      - name: Update the Lambda function (if it exists)
+        run: |
+          if aws lambda get-function --function-name "$FUNCTION_NAME" > /dev/null 2>&1; then
+            aws lambda update-function-code --function-name "$FUNCTION_NAME" --image-uri "$IMAGE:$GITHUB_SHA"
+            aws lambda wait function-updated --function-name "$FUNCTION_NAME"
+          else
+            echo "Lambda function $FUNCTION_NAME does not exist yet; skipping the update."
+          fi
