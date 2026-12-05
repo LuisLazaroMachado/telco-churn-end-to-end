@@ -2,7 +2,8 @@
 
 [![tests](https://github.com/LuisLazaroMachado/telco-churn-end-to-end/actions/workflows/tests.yml/badge.svg)](https://github.com/LuisLazaroMachado/telco-churn-end-to-end/actions/workflows/tests.yml)
 
-**Try it live:** [churn risk simulator](https://telco-churn-end-to-end-luis-lazaro.streamlit.app/).
+**Try it live:** [churn risk simulator](https://telco-churn-end-to-end-luis-lazaro.streamlit.app/)
+and the [REST API on AWS](https://55eguy53wjuzcwxqcrhnspvfnm0lduwt.lambda-url.us-east-2.on.aws/docs).
 Build a customer, read their churn risk like a phone bill and generate a
 retention message with an LLM.
 
@@ -224,8 +225,9 @@ saved real example as fallback.
 
 To run it locally: `streamlit run app/streamlit_app.py`
 
-## REST API (FastAPI + Docker)
+## REST API (FastAPI + Docker + AWS)
 
+Live: [API documentation](https://55eguy53wjuzcwxqcrhnspvfnm0lduwt.lambda-url.us-east-2.on.aws/docs)
 The same model served as a REST API for other systems, such as a CRM or a
 mobile app ([api/main.py](api/main.py)).
 
@@ -259,6 +261,24 @@ docker run --rm -p 8000:8000 telco-churn-api
 ```
 
 Then open http://127.0.0.1:8000/docs.
+
+### Deployment on AWS
+
+```
+git push → tests (pytest + Docker smoke test) → build image → Amazon ECR → AWS Lambda
+```
+
+- **AWS Lambda** runs the same container image, using the AWS Lambda Web
+  Adapter, and serves it through a public Function URL. It only runs when
+  a request arrives, so a low-traffic API stays within the free monthly
+  requests.
+- **GitHub Actions** builds and publishes the image on every push to `main`,
+  but only after all tests pass, and then updates the Lambda function.
+- **Security:** GitHub authenticates with OIDC (short-lived credentials, no
+  stored AWS keys), and its IAM role can only push to this ECR repository
+  and update this one function.
+- **Cost control:** an ECR lifecycle rule keeps only the last 3 images, and
+  AWS Budgets send an alert on any spend.
 
 ## Repository structure
 
@@ -299,7 +319,7 @@ assumptions and are illustrative.
 - [x] LLM-generated retention messages via API
 - [x] Web app with risk simulator (Streamlit)
 - [x] REST API with FastAPI and Docker
-- [ ] Deploy the API to AWS
+- [x] Deploy the API to AWS (Lambda + ECR, CI/CD with GitHub Actions)
 
 ## License
 
