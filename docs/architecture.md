@@ -1,5 +1,7 @@
 # Architecture and design decisions
 
+Versión en español: [architecture.es.md](architecture.es.md)
+
 This document explains how the parts of the project fit together, why each
 technology was chosen over its alternatives, and what was measured. Each
 decision lists the options considered and the trade-offs accepted.
