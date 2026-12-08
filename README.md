@@ -210,14 +210,22 @@ Script: [python/retention_message.py](python/retention_message.py)
 
 Live: [telco-churn-end-to-end-luis-lazaro.streamlit.app](https://telco-churn-end-to-end-luis-lazaro.streamlit.app/)
 
-A Streamlit app built on the Phase 2 logistic regression, with three tabs:
+A Streamlit app built on the Phase 2 logistic regression, with five tabs:
 
 - **Risk simulator:** pick a customer profile and see each input's effect on
   the risk score, laid out like a phone bill, plus the final probability.
-  The default customer scores 80%, the same as the Phase 5 script.
+  The default customer scores 80%, the same as the Phase 5 script. The
+  calculation can run inside the app or on the AWS API.
+- **Score a customer list:** upload a CSV (or try the made-up template) and
+  download each customer's churn probability, risk level and main risk
+  driver. Rows with problems are reported line by line; Excel files in
+  Spanish (semicolons, decimal commas) are accepted. It can use the API's
+  `/predict/batch` endpoint, 100 customers per request.
+- **Local vs AWS API:** times both engines live and compares them in real
+  situations. Measured: 0.006 ms locally, about 180 ms through the API, and
+  about 4 seconds on a cold start, with identical results.
 - **What drives churn:** the key figures and charts from Phases 1 to 4.
 - **About the model:** AUC comparison and limitations.
-
 The app stores only the model coefficients and summary figures
 (`app/app_data.json`, created by `python/export_app_data.py`); no customer
 rows are published. Live LLM messages are limited to 3 per visit, with a

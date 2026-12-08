@@ -53,7 +53,7 @@ En el primer diagrama, una persona usa la app web, que calcula el riesgo por su 
 | --- | --- | --- |
 | Análisis | Excel, Python, PostgreSQL, Power BI | El mismo análisis en cuatro herramientas, comparado cifra por cifra |
 | Modelo | Regresión logística con 5 datos | Calcula la probabilidad de irse; sus coeficientes están en `app/app_data.json` |
-| App web | Streamlit en Streamlit Community Cloud | Simulador de riesgo, comparación de motores y gráficos para personas |
+| App web | Streamlit en Streamlit Community Cloud | Simulador de riesgo, evaluación de listas de clientes, comparación de motores y gráficos para personas |
 | API REST | FastAPI + Uvicorn | El mismo modelo para otros programas (`/predict`, `/predict/batch`) |
 | Empaquetado | Imagen de Docker (`python:3.12-slim`) | Una sola "caja" que funciona igual en tu PC, en GitHub y en AWS |
 | Alojamiento | AWS Lambda + Function URL | Enciende el contenedor solo cuando llega una petición |

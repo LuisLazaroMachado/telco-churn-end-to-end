@@ -39,7 +39,7 @@ flowchart LR
 |---|---|---|
 | Analysis | Excel, Python, PostgreSQL, Power BI | The same churn analysis in four tools, cross-checked figure by figure |
 | Model | Logistic regression, 5 inputs | Churn probability; its coefficients are stored in `app/app_data.json` |
-| Web app | Streamlit on Streamlit Community Cloud | Risk simulator, engine comparison and charts for people |
+| Web app | Streamlit on Streamlit Community Cloud | Risk simulator, customer-list scoring, engine comparison and charts for people |
 | REST API | FastAPI + Uvicorn | The same model for other programs (`/predict`, `/predict/batch`) |
 | Packaging | Docker image (`python:3.12-slim`) | One artifact that runs the same locally, in CI and on AWS |
 | Hosting | AWS Lambda + Function URL | Runs the container only when a request arrives |
