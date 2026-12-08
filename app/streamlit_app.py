@@ -18,7 +18,8 @@ ROOT = APP_DIR.parent
 sys.path.insert(0, str(APP_DIR))
 sys.path.insert(0, str(ROOT / "python"))
 
-from risk import churn_probability, load_app_data, risk_lines, signal_bars  # noqa: E402
+from engines import DEFAULT_API_URL, api_engine, compare, local_engine  # noqa: E402
+from risk import load_app_data, signal_bars  # noqa: E402
 from retention_message import build_messages, generate_message  # noqa: E402
 
 REPO_URL = "https://github.com/LuisLazaroMachado/telco-churn-end-to-end"
@@ -121,9 +122,8 @@ def risk_color(probability):
     return GREEN if probability < 0.25 else AMBER if probability < 0.5 else RED
 
 
-def bill_html(profile, model):
-    lines = risk_lines(profile, model)
-    probability = churn_probability(profile, model)
+def bill_html(result, model):
+    lines, probability = result.lines, result.probability
     max_effect = max(abs(effect) for _, _, effect in lines) or 1
 
     rows = []
@@ -149,7 +149,7 @@ def bill_html(profile, model):
     return f"""
 <div class="bill">
   <div class="bill-head"><div class="bill-title">Churn risk statement</div>
-    <div class="bill-sub">Simulated customer</div></div>
+    <div class="bill-sub">{result.engine} engine, {result.ms:,.2f} ms</div></div>
   <div class="bill-row cols"><div>Item</div><div class="track-cell ends"><span>Lowers</span><span>Raises</span></div>
     <div>Value</div><div class="num">Effect</div></div>
   {''.join(rows)}
@@ -190,6 +190,23 @@ def live_message(profile, lang):
     return generate_message(client, model, build_messages(profile, lang))
 
 
+def api_url():
+    return setting("CHURN_API_URL") or DEFAULT_API_URL
+
+
+def predict(profile, engine):
+    """Run the chosen engine; if the API fails, fall back to the local engine."""
+    if engine == "AWS API":
+        try:
+            return api_engine(profile, api_url()), None
+        except Exception:
+            return local_engine(profile, model), (
+                "The AWS API did not respond, so this result was calculated locally. "
+                "This is the fallback described in the Local vs AWS API tab."
+            )
+    return local_engine(profile, model), None
+
+
 def bar_chart(rows, title, highlight):
     df = pd.DataFrame(rows)
     df["highlight"] = df["group"] == highlight
@@ -220,7 +237,8 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_sim, tab_overview, tab_model = st.tabs(["Risk simulator", "What drives churn", "About the model"])
+tab_sim, tab_compare, tab_overview, tab_model = st.tabs(
+    ["Risk simulator", "Local vs AWS API", "What drives churn", "About the model"])
 
 with tab_sim:
     left, right = st.columns([1, 1.9], gap="large")
@@ -234,6 +252,10 @@ with tab_sim:
             ["Electronic check", "Mailed check", "Bank transfer (automatic)", "Credit card (automatic)"],
         )
         charges = st.slider("Monthly charges", 18.0, 120.0, 107.95, step=0.05)
+        engine = st.radio(
+            "Calculation engine", ["Local", "AWS API"], horizontal=True,
+            help="Local calculates inside this app. AWS API sends the customer to the REST API on AWS Lambda.",
+        )
         with st.expander("Services (used only for the retention message)"):
             no_net = internet == "No"
             security = "No internet service" if no_net else st.radio("Online security", ["No", "Yes"], horizontal=True)
@@ -250,7 +272,10 @@ with tab_sim:
     }
 
     with right:
-        st.markdown(bill_html(profile, model), unsafe_allow_html=True)
+        result, fallback_note = predict(profile, engine)
+        st.markdown(bill_html(result, model), unsafe_allow_html=True)
+        if fallback_note:
+            st.warning(fallback_note)
 
         st.subheader("Retention message")
         st.markdown(
@@ -282,6 +307,59 @@ with tab_sim:
                     "Live generation is not available right now (the free API quota may be used up). "
                     "This is a saved example in English from a real run, for a new month-to-month fiber customer."
                 )
+
+with tab_compare:
+    st.subheader("Same model, two ways to run it")
+    st.markdown(
+        "Both engines use the same logistic regression, so they return the same probability. "
+        "The difference is where the calculation runs. **Local** runs inside this web app. "
+        "**AWS API** sends the customer over the internet to the REST API on AWS Lambda, "
+        "which any other system can also call."
+    )
+    runs = st.slider("Requests per engine", 5, 20, 10)
+    if st.button("Run comparison", type="primary"):
+        with st.spinner("Timing both engines..."):
+            st.session_state["comparison"] = compare(profile, model, api_url(), runs)
+    rows = st.session_state.get("comparison")
+    if rows:
+        table = pd.DataFrame(rows).rename(columns={
+            "engine": "Engine", "first_ms": "First call (ms)", "median_ms": "Median (ms)",
+            "fastest_ms": "Fastest (ms)", "probability": "Probability", "errors": "Failed calls"})
+        st.dataframe(table.style.format({
+            "First call (ms)": "{:,.3f}", "Median (ms)": "{:,.3f}", "Fastest (ms)": "{:,.3f}",
+            "Probability": "{:.4f}"}, na_rep="-"), hide_index=True, use_container_width=True)
+        local_row, api_row = rows
+        if local_row["median_ms"] and api_row["median_ms"]:
+            same = abs(local_row["probability"] - api_row["probability"]) < 1e-4
+            st.markdown(
+                f"Measured just now from the server running this app, for the customer in the simulator. "
+                f"The local engine took a median of **{local_row['median_ms']:.3f} ms** and the AWS API "
+                f"**{api_row['median_ms']:.0f} ms**, most of it the trip over the internet. "
+                + ("Both returned the same probability. " if same else "The probabilities differ: check the model files. ")
+                + "If the API had been idle, its first call includes the time Lambda needs to start the "
+                "container (a cold start)."
+            )
+        elif api_row["errors"]:
+            st.warning("The AWS API could not be reached, so only the local engine was timed.")
+
+    st.subheader("When each one is the better choice")
+    st.markdown(
+        """
+| Situation | Local (inside the app) | AWS API (Lambda) |
+|---|---|---|
+| One person uses the simulator | Faster: no network trip | Slower: every answer travels over the internet |
+| A call center CRM, a mobile app or another system needs the risk | Not possible: the model is locked inside this app | Works: any program can call the API |
+| The model is retrained | Every app that copies the model must be updated | Update the API once and every system gets it |
+| A thousand requests at the same time | Limited to this app's single server | Lambda starts more copies automatically |
+| The internet or AWS is down | Keeps working | Fails, so this app falls back to local |
+| Cost | Free | Free up to 1 million requests a month, then pay per request |
+| First request after a quiet period | Instant | Slower while Lambda starts the container (cold start) |
+"""
+    )
+    st.markdown(
+        "In practice companies often use both: an API as the single source of truth for every "
+        "system, and a local copy or a cached answer as a fallback when the API cannot be reached."
+    )
 
 with tab_overview:
     overall, high = data["overall"], data["high_risk"]
