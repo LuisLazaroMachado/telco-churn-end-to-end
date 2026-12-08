@@ -228,6 +228,9 @@ To run it locally: `streamlit run app/streamlit_app.py`
 ## REST API (FastAPI + Docker + AWS)
 
 Live: [API documentation](https://55eguy53wjuzcwxqcrhnspvfnm0lduwt.lambda-url.us-east-2.on.aws/docs)
+
+Architecture and design decisions: [docs/architecture.md](docs/architecture.md)
+
 The same model served as a REST API for other systems, such as a CRM or a
 mobile app ([api/main.py](api/main.py)).
 
