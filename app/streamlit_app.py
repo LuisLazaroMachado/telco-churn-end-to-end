@@ -18,10 +18,12 @@ ROOT = APP_DIR.parent
 sys.path.insert(0, str(APP_DIR))
 sys.path.insert(0, str(ROOT / "python"))
 
+from batch import MAX_ROWS, read_customer_csv, score_table  # noqa: E402
 from engines import DEFAULT_API_URL, api_engine, compare, local_engine  # noqa: E402
 from risk import load_app_data, signal_bars  # noqa: E402
 from retention_message import build_messages, generate_message  # noqa: E402
 
+SAMPLE_CSV = APP_DIR / "sample_customers.csv"
 REPO_URL = "https://github.com/LuisLazaroMachado/telco-churn-end-to-end"
 MESSAGES_PER_VISIT = 3
 
@@ -237,8 +239,8 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_sim, tab_compare, tab_overview, tab_model = st.tabs(
-    ["Risk simulator", "Local vs AWS API", "What drives churn", "About the model"])
+tab_sim, tab_batch, tab_compare, tab_overview, tab_model = st.tabs(
+    ["Risk simulator", "Score a customer list", "Local vs AWS API", "What drives churn", "About the model"])
 
 with tab_sim:
     left, right = st.columns([1, 1.9], gap="large")
@@ -307,6 +309,66 @@ with tab_sim:
                     "Live generation is not available right now (the free API quota may be used up). "
                     "This is a saved example in English from a real run, for a new month-to-month fiber customer."
                 )
+
+with tab_batch:
+    st.subheader("Score a whole customer list")
+    st.markdown(
+        f"Upload a CSV with one row per customer and the five columns the model uses: "
+        f"`tenure`, `contract`, `internet_service`, `payment_method` and `monthly_charges`. "
+        f"Other columns, such as a customer ID or a name, are kept in the result. "
+        f"Up to {MAX_ROWS:,} rows. Rows with a problem are listed with the reason; the rest are still scored."
+    )
+    c1, c2 = st.columns([1, 1])
+    c1.download_button("Download the template", data=SAMPLE_CSV.read_bytes(),
+                       file_name="customers_template.csv", mime="text/csv")
+    if c2.button("Try it with the template"):
+        st.session_state["batch_sample"] = True
+    batch_engine = st.radio(
+        "Calculation engine", ["Local", "AWS API"], horizontal=True, key="batch_engine",
+        help="AWS API sends the list to POST /predict/batch, 100 customers per request.",
+    )
+    uploaded = st.file_uploader("Customer list (CSV)", type="csv")
+
+    table, source = None, None
+    if uploaded is not None:
+        try:
+            table, source = read_customer_csv(uploaded.getvalue()), uploaded.name
+        except Exception:
+            st.error("The file could not be read as a CSV. Download the template to see the expected format.")
+    elif st.session_state.get("batch_sample"):
+        table, source = read_customer_csv(SAMPLE_CSV.read_bytes()), "the template (made-up customers)"
+
+    if table is not None and len(table) > MAX_ROWS:
+        st.error(f"The file has {len(table):,} rows; the limit is {MAX_ROWS:,}. Split it into smaller files.")
+    elif table is not None:
+        result, missing, used = score_table(table, model, batch_engine, api_url())
+        if missing:
+            st.error(f"Missing columns: {', '.join(missing)}. Download the template to see the expected format.")
+        else:
+            ok = result[result["error"] == ""]
+            failed = result[result["error"] != ""]
+            at_risk = ok["risk_level"].isin(["high", "very high"]).sum()
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Customers scored", f"{len(ok):,}")
+            m2.metric("High or very high risk", f"{at_risk:,}")
+            m3.metric("Average probability", f"{ok['churn_probability'].astype(float).mean():.0%}" if len(ok) else "-")
+            m4.metric("Rows with problems", f"{len(failed):,}")
+            st.caption(f"Scored {source} with the {used} engine.")
+            if used.startswith("Local (AWS"):
+                st.warning("The AWS API did not respond, so the list was scored locally.")
+            ordered = pd.concat([
+                ok.assign(_p=ok["churn_probability"].astype(float)).sort_values("_p", ascending=False).drop(columns="_p"),
+                failed,
+            ])
+            st.dataframe(ordered, hide_index=True, use_container_width=True)
+            if len(failed):
+                st.warning(f"{len(failed)} row(s) could not be scored. The error column says why.")
+            st.download_button("Download the results", data=ordered.to_csv(index=False).encode("utf-8"),
+                               file_name="customers_scored.csv", mime="text/csv", type="primary")
+    st.caption(
+        "The model was trained on the IBM Telco sample. To use it for a real company, retrain it "
+        "on that company's own customers first."
+    )
 
 with tab_compare:
     st.subheader("Same model, two ways to run it")

@@ -1,0 +1,9 @@
+customer_id,tenure,contract,internet_service,payment_method,monthly_charges
+DEMO-001,3,Month-to-month,Fiber optic,Electronic check,107.95
+DEMO-002,60,Two year,DSL,Bank transfer (automatic),65.50
+DEMO-003,12,One year,Fiber optic,Credit card (automatic),89.10
+DEMO-004,1,Month-to-month,DSL,Mailed check,45.25
+DEMO-005,30,Month-to-month,No,Mailed check,20.05
+DEMO-006,48,One year,Fiber optic,Electronic check,99.40
+DEMO-007,7,Month-to-month,Fiber optic,Bank transfer (automatic),84.80
+DEMO-008,70,Two year,No,Credit card (automatic),19.90
