@@ -218,8 +218,10 @@ A Streamlit app built on the Phase 2 logistic regression, with five tabs:
   calculation can run inside the app or on the AWS API.
 - **Score a customer list:** upload a CSV (or try the made-up template) and
   download each customer's churn probability, risk level and main risk
-  driver. Rows with problems are reported line by line; Excel files in
-  Spanish (semicolons, decimal commas) are accepted. It can use the API's
+  driver. The company's own column and category names work, in English or
+  Spanish: the app suggests how they match and the user can correct it.
+  Rows with problems are reported line by line, and Excel files in Spanish
+  (semicolons, decimal commas) are accepted. It can use the API's
   `/predict/batch` endpoint, 100 customers per request.
 - **Local vs AWS API:** times both engines live and compares them in real
   situations. Measured: 0.006 ms locally, about 180 ms through the API, and

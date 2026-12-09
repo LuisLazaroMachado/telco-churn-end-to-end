@@ -3,11 +3,16 @@
 Used by the "Score a customer list" tab of the web app. Rows are validated
 one by one, so a bad row gets a clear error and the rest are still scored.
 Extra columns (customer ID, name, ...) are kept in the result.
+
+A company does not need to rename anything: the app suggests which of its
+columns holds each input and how its category names (for example "Mensual")
+map to the model's ("Month-to-month"), and the user can correct both.
 """
 
 import io
 import json
 import re
+import unicodedata
 import urllib.request
 
 import pandas as pd
@@ -21,21 +26,51 @@ API_BATCH_SIZE = 100  # the API accepts up to 100 customers per request
 CONTRACTS = ["Month-to-month", "One year", "Two year"]
 INTERNET = ["DSL", "Fiber optic", "No"]
 PAYMENTS = ["Electronic check", "Mailed check", "Bank transfer (automatic)", "Credit card (automatic)"]
+OPTIONS = {"contract": CONTRACTS, "internet_service": INTERNET, "payment_method": PAYMENTS}
 RISK_LEVELS = {4: "low", 3: "medium", 2: "high", 1: "very high"}
 
-# Accepted header spellings, compared after removing everything but letters
+# Header spellings recognised automatically (English and Spanish), compared
+# after removing accents and everything but letters
 ALIASES = {
-    "tenure": {"tenure", "tenuremonths", "months"},
-    "contract": {"contract"},
-    "internet_service": {"internetservice", "internet"},
-    "payment_method": {"paymentmethod", "payment"},
-    "monthly_charges": {"monthlycharges", "monthlycharge"},
+    "tenure": {"tenure", "tenuremonths", "months", "antiguedad", "antiguedadmeses", "meses", "mesescliente"},
+    "contract": {"contract", "contrato", "tipocontrato", "tipodecontrato"},
+    "internet_service": {"internetservice", "internet", "serviciointernet", "serviciodeinternet"},
+    "payment_method": {"paymentmethod", "payment", "metodopago", "metododepago", "formapago",
+                       "formadepago", "pago"},
+    "monthly_charges": {"monthlycharges", "monthlycharge", "cargomensual", "cargosmensuales",
+                        "mensualidad", "pagomensual"},
 }
 REQUIRED = list(ALIASES)
 
+# Category names recognised automatically (English and Spanish)
+SYNONYMS = {
+    "contract": {
+        "monthtomonth": "Month-to-month", "mensual": "Month-to-month", "mesames": "Month-to-month",
+        "oneyear": "One year", "anual": "One year", "unano": "One year", "ano": "One year",
+        "twoyear": "Two year", "twoyears": "Two year", "dosanos": "Two year", "bianual": "Two year",
+    },
+    "internet_service": {
+        "dsl": "DSL", "adsl": "DSL",
+        "fiberoptic": "Fiber optic", "fiber": "Fiber optic", "fibra": "Fiber optic", "fibraoptica": "Fiber optic",
+        "no": "No", "none": "No", "sininternet": "No", "ninguno": "No",
+    },
+    "payment_method": {
+        "electroniccheck": "Electronic check", "chequeelectronico": "Electronic check",
+        "mailedcheck": "Mailed check", "chequeporcorreo": "Mailed check", "cheque": "Mailed check",
+        "banktransferautomatic": "Bank transfer (automatic)", "banktransfer": "Bank transfer (automatic)",
+        "transferencia": "Bank transfer (automatic)", "transferenciabancaria": "Bank transfer (automatic)",
+        "transferenciabancariaautomatica": "Bank transfer (automatic)",
+        "creditcardautomatic": "Credit card (automatic)", "creditcard": "Credit card (automatic)",
+        "tarjeta": "Credit card (automatic)", "tarjetadecredito": "Credit card (automatic)",
+        "tarjetadecreditoautomatica": "Credit card (automatic)",
+    },
+}
 
-def _key(name):
-    return re.sub(r"[^a-z]", "", str(name).lower())
+
+def _key(text):
+    """Lowercase letters only, accents removed: 'Antigüedad (meses)' -> 'antiguedadmeses'."""
+    plain = unicodedata.normalize("NFKD", str(text)).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z]", "", plain.lower())
 
 
 def read_customer_csv(data):
@@ -54,7 +89,7 @@ def read_customer_csv(data):
 
 
 def find_columns(columns):
-    """Map each required field to the file's column name; list the missing ones."""
+    """Suggest the file's column for each input; list the inputs with no match."""
     found = {}
     for field, names in ALIASES.items():
         match = next((c for c in columns if _key(c) in names), None)
@@ -64,19 +99,36 @@ def find_columns(columns):
     return found, missing
 
 
-def _choice(value, options, label):
+def suggest_value(field, value):
+    """The model's category for a value from the file, or None if not recognised."""
+    return SYNONYMS[field].get(_key(value))
+
+
+def unknown_values(df, columns):
+    """Distinct values in the category columns that are not recognised automatically."""
+    unknown = {}
+    for field in OPTIONS:
+        values = sorted({str(v).strip() for v in df[columns[field]] if str(v).strip()})
+        pending = [v for v in values if suggest_value(field, v) is None]
+        if pending:
+            unknown[field] = pending
+    return unknown
+
+
+def _choice(field, value, value_map):
     text = str(value).strip()
-    for option in options:
-        if text.lower() == option.lower():
-            return option
-    raise ValueError(f"{label} '{text}' is not one of {', '.join(options)}")
+    chosen = value_map.get(field, {}).get(text) or suggest_value(field, text)
+    if chosen is None:
+        raise ValueError(f"{field} '{text}' is not one of {', '.join(OPTIONS[field])}")
+    return chosen
 
 
-def validate_row(row, columns):
+def validate_row(row, columns, value_map=None):
     """Return the model profile for one row, or raise ValueError with the reason."""
+    value_map = value_map or {}
     raw_tenure = str(row[columns["tenure"]]).strip()
     try:
-        tenure = float(raw_tenure)
+        tenure = float(raw_tenure.replace(",", "."))
     except ValueError:
         raise ValueError(f"tenure '{raw_tenure}' is not a number") from None
     if not tenure.is_integer() or not 0 <= tenure <= 72:
@@ -85,7 +137,8 @@ def validate_row(row, columns):
     raw_charges = str(row[columns["monthly_charges"]]).strip()
     try:
         # accept a decimal comma (107,95), as Excel writes it in Spanish
-        charges = float(raw_charges.replace(",", ".") if raw_charges.count(",") == 1 and "." not in raw_charges else raw_charges)
+        number = raw_charges.replace(",", ".") if raw_charges.count(",") == 1 and "." not in raw_charges else raw_charges
+        charges = float(number)
     except ValueError:
         raise ValueError(f"monthly_charges '{raw_charges}' is not a number") from None
     if not 0 < charges <= 200:
@@ -93,9 +146,9 @@ def validate_row(row, columns):
 
     return {
         "tenure": int(tenure),
-        "Contract": _choice(row[columns["contract"]], CONTRACTS, "contract"),
-        "InternetService": _choice(row[columns["internet_service"]], INTERNET, "internet_service"),
-        "PaymentMethod": _choice(row[columns["payment_method"]], PAYMENTS, "payment_method"),
+        "Contract": _choice("contract", row[columns["contract"]], value_map),
+        "InternetService": _choice("internet_service", row[columns["internet_service"]], value_map),
+        "PaymentMethod": _choice("payment_method", row[columns["payment_method"]], value_map),
         "MonthlyCharges": charges,
     }
 
@@ -143,21 +196,26 @@ def score_api(profiles, api_url=DEFAULT_API_URL, timeout=30):
     return results
 
 
-def score_table(df, model, engine="Local", api_url=DEFAULT_API_URL):
+def score_table(df, model, engine="Local", api_url=DEFAULT_API_URL, columns=None, value_map=None):
     """Validate and score every row of a customer table.
 
-    Returns (result table, missing columns, engine actually used). The result
+    `columns` maps each input to the file's column (suggested automatically when
+    not given); `value_map` translates the file's category names, per input.
+    Returns (result table, missing inputs, engine actually used). The result
     keeps the original columns and adds churn_probability, risk_level,
     top_driver and error. If the API fails, the local engine is used instead.
     """
-    columns, missing = find_columns(df.columns)
+    if columns is None:
+        columns, missing = find_columns(df.columns)
+    else:
+        missing = [field for field in REQUIRED if not columns.get(field)]
     if missing:
         return None, missing, engine
 
     profiles, positions, errors = [], [], []
     for i, (_, row) in enumerate(df.iterrows()):
         try:
-            profiles.append(validate_row(row, columns))
+            profiles.append(validate_row(row, columns, value_map))
             positions.append(i)
             errors.append("")
         except ValueError as problem:

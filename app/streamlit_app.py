@@ -18,12 +18,19 @@ ROOT = APP_DIR.parent
 sys.path.insert(0, str(APP_DIR))
 sys.path.insert(0, str(ROOT / "python"))
 
-from batch import MAX_ROWS, read_customer_csv, score_table  # noqa: E402
+from batch import MAX_ROWS, OPTIONS, REQUIRED, find_columns, read_customer_csv, score_table, unknown_values  # noqa: E402
 from engines import DEFAULT_API_URL, api_engine, compare, local_engine  # noqa: E402
 from risk import load_app_data, signal_bars  # noqa: E402
 from retention_message import build_messages, generate_message  # noqa: E402
 
 SAMPLE_CSV = APP_DIR / "sample_customers.csv"
+FIELD_LABELS = {
+    "tenure": "Months with the company",
+    "contract": "Contract",
+    "internet_service": "Internet service",
+    "payment_method": "Payment method",
+    "monthly_charges": "Monthly charges",
+}
 REPO_URL = "https://github.com/LuisLazaroMachado/telco-churn-end-to-end"
 MESSAGES_PER_VISIT = 3
 
@@ -313,10 +320,10 @@ with tab_sim:
 with tab_batch:
     st.subheader("Score a whole customer list")
     st.markdown(
-        f"Upload a CSV with one row per customer and the five columns the model uses: "
-        f"`tenure`, `contract`, `internet_service`, `payment_method` and `monthly_charges`. "
-        f"Other columns, such as a customer ID or a name, are kept in the result. "
-        f"Up to {MAX_ROWS:,} rows. Rows with a problem are listed with the reason; the rest are still scored."
+        f"Upload a CSV with one row per customer. The model needs five inputs: months with the company, "
+        f"contract, internet service, payment method and monthly charges. Your columns and categories can "
+        f"have their own names (in English or Spanish): the app suggests how they match and you can correct it. "
+        f"Other columns, such as a customer ID or a name, are kept in the result. Up to {MAX_ROWS:,} rows."
     )
     c1, c2 = st.columns([1, 1])
     c1.download_button("Download the template", data=SAMPLE_CSV.read_bytes(),
@@ -341,10 +348,43 @@ with tab_batch:
     if table is not None and len(table) > MAX_ROWS:
         st.error(f"The file has {len(table):,} rows; the limit is {MAX_ROWS:,}. Split it into smaller files.")
     elif table is not None:
-        result, missing, used = score_table(table, model, batch_engine, api_url())
+        suggested, _ = find_columns(table.columns)
+        none_option = "(not in my file)"
+        choices = [none_option] + list(table.columns)
+        with st.expander("Step 1. Match your columns", expanded=len(suggested) < len(REQUIRED)):
+            st.caption("The app guessed which of your columns holds each input. Change any guess that is wrong.")
+            columns = {}
+            for field in REQUIRED:
+                guess = suggested.get(field)
+                picked = st.selectbox(FIELD_LABELS[field], choices,
+                                      index=choices.index(guess) if guess in choices else 0,
+                                      key=f"column-{source}-{field}")
+                if picked != none_option:
+                    columns[field] = picked
+
+        missing = [FIELD_LABELS[field] for field in REQUIRED if field not in columns]
         if missing:
-            st.error(f"Missing columns: {', '.join(missing)}. Download the template to see the expected format.")
+            st.error(f"Choose a column for: {', '.join(missing)}. The model cannot score customers without them.")
         else:
+            unknown = unknown_values(table, columns)
+            value_map = {}
+            unmatched = "(leave unmatched)"
+            with st.expander("Step 2. Match your categories", expanded=bool(unknown)):
+                if not unknown:
+                    st.caption("Every category in your file was recognised.")
+                for field, values in unknown.items():
+                    st.markdown(f"**{FIELD_LABELS[field]}**: values the model does not know yet")
+                    for value in values[:30]:
+                        picked = st.selectbox(f"In your file, '{value}' means", [unmatched] + OPTIONS[field],
+                                              key=f"value-{source}-{field}-{value}")
+                        if picked != unmatched:
+                            value_map.setdefault(field, {})[value] = picked
+                    if len(values) > 30:
+                        st.caption(f"{len(values) - 30} more values stay unmatched; check that this is the right column.")
+                if unknown:
+                    st.caption("Rows with an unmatched value are listed with the reason instead of being scored.")
+
+            result, _, used = score_table(table, model, batch_engine, api_url(), columns, value_map)
             ok = result[result["error"] == ""]
             failed = result[result["error"] != ""]
             at_risk = ok["risk_level"].isin(["high", "very high"]).sum()

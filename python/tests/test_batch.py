@@ -99,3 +99,55 @@ def test_api_failure_falls_back_to_local(monkeypatch):
     result, _, used = batch.score_table(sample(), MODEL, engine="AWS API", api_url="https://example.test")
     assert used == "Local (AWS API unavailable)"
     assert result.loc[0, "churn_probability"] == 0.8032
+
+
+SPANISH_CSV = (
+    "Cliente;Antigüedad (meses);Tipo de contrato;Servicio de internet;Forma de pago;Cargo mensual\n"
+    "C1;3;Mensual;Fibra óptica;Cheque electrónico;107,95\n"
+    "C2;60;Dos años;DSL;Transferencia bancaria;65,50\n"
+    "C3;12;Trimestral;Fibra;Tarjeta;89,10\n"
+    "C4;5;Mensual;Cable;Efectivo;50\n"
+)
+
+
+def test_spanish_headers_are_matched_automatically():
+    df = batch.read_customer_csv(SPANISH_CSV.encode("latin-1"))
+    columns, missing = batch.find_columns(df.columns)
+    assert missing == []
+    assert columns["tenure"] == "Antigüedad (meses)"
+    assert columns["monthly_charges"] == "Cargo mensual"
+
+
+def test_spanish_categories_are_recognised_and_unknown_ones_listed():
+    df = batch.read_customer_csv(SPANISH_CSV.encode("latin-1"))
+    columns, _ = batch.find_columns(df.columns)
+    assert batch.suggest_value("contract", "Mensual") == "Month-to-month"
+    assert batch.suggest_value("internet_service", "Fibra óptica") == "Fiber optic"
+    assert batch.unknown_values(df, columns) == {
+        "contract": ["Trimestral"],
+        "internet_service": ["Cable"],
+        "payment_method": ["Efectivo"],
+    }
+
+
+def test_user_choices_translate_unknown_values():
+    df = batch.read_customer_csv(SPANISH_CSV.encode("latin-1"))
+    columns, _ = batch.find_columns(df.columns)
+    # first customer is the simulator's default customer, written in Spanish
+    result, _, _ = batch.score_table(df, MODEL, columns=columns)
+    assert result.loc[0, "churn_probability"] == 0.8032
+    assert result.loc[2, "error"].startswith("Line 4: contract 'Trimestral'")
+    # the user says "Trimestral" means a one-year contract and "Cable" means DSL
+    value_map = {"contract": {"Trimestral": "One year"}, "internet_service": {"Cable": "DSL"},
+                 "payment_method": {"Efectivo": "Mailed check"}}
+    result, _, _ = batch.score_table(df, MODEL, columns=columns, value_map=value_map)
+    assert (result["error"] == "").all()
+
+
+def test_columns_chosen_by_the_user_are_used():
+    df = pd.DataFrame({"a": ["3"], "b": ["Month-to-month"], "c": ["Fiber optic"],
+                       "d": ["Electronic check"], "e": ["107.95"]})
+    assert batch.find_columns(df.columns)[1] == batch.REQUIRED  # nothing recognised
+    chosen = {"tenure": "a", "contract": "b", "internet_service": "c", "payment_method": "d", "monthly_charges": "e"}
+    result, missing, _ = batch.score_table(df, MODEL, columns=chosen)
+    assert missing == [] and result.loc[0, "churn_probability"] == 0.8032
