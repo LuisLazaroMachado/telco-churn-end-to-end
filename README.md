@@ -303,8 +303,8 @@ powerbi/  Power BI report (.pbix) and DAX measures
 app/      Streamlit web app and its summary data
 api/      FastAPI REST API (Dockerfile in the project root)
 data/     dataset description (CSV not included, see data/README.md)
-docs/     screenshots and decisions.md (assumptions and limitations)
-.github/  GitHub Actions workflow that runs the tests
+docs/     screenshots, decisions.md and architecture.md (with a Spanish version)
+.github/  GitHub Actions workflow: tests, Docker smoke test and AWS deployment
 ```
 
 ## Requirements
@@ -319,7 +319,8 @@ docs/     screenshots and decisions.md (assumptions and limitations)
 
 ## Limitations
 
-See [docs/decisions.md](docs/decisions.md). Business figures use invented
+See [docs/decisions.md](docs/decisions.md) and the limits section of
+[docs/architecture.md](docs/architecture.md). Business figures use invented
 assumptions and are illustrative.
 
 ## Roadmap
